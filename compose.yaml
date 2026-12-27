@@ -1,0 +1,48 @@
+name: tensyokuman-dev
+x-app: &app
+  build: .
+  image: tensyokuman-local
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://tensyokuman:${POSTGRES_PASSWORD:?run setup.sh}@db/tensyokuman
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_root
+      APP_DB_PASS: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: tensyokuman
+    secrets: [db_root]
+    volumes: [pg:/var/lib/postgresql/data, ./infra/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -d tensyokuman"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  init:
+    <<: *app
+    depends_on:
+      db: {condition: service_healthy}
+    command: python -m app.manage init
+  api:
+    <<: *app
+    depends_on:
+      init: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:3000:3000"]
+    restart: unless-stopped
+  worker:
+    <<: *app
+    depends_on:
+      init: {condition: service_completed_successfully}
+    command: python -m app.worker
+    restart: unless-stopped
+volumes:
+  pg:
+secrets:
+  db_root:
+    file: .local/db-root
